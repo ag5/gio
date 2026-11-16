@@ -361,23 +361,30 @@ func (e *textView) PaintText(gtx layout.Context, material op.CallOp) {
 }
 
 // caretWidth returns the width occupied by the caret for the current
-// gtx.
+// gtx: half a dp, which is a single pixel on a high density display.
 func (e *textView) caretWidth(gtx layout.Context) int {
-	carWidth2 := max(gtx.Dp(1)/2, 1)
-	return carWidth2
+	return max(gtx.Dp(1)/2, 1)
 }
 
 // PaintCaret clips and paints the caret rectangle, adding material immediately
 // before painting to set the appropriate paint material.
 func (e *textView) PaintCaret(gtx layout.Context, material op.CallOp) {
-	carWidth2 := e.caretWidth(gtx)
+	carWidth := e.caretWidth(gtx)
 	caretPos, carAsc, carDesc := e.CaretInfo()
 
+	// Centre the caret on its position.
 	carRect := image.Rectangle{
-		Min: caretPos.Sub(image.Pt(carWidth2, carAsc)),
-		Max: caretPos.Add(image.Pt(carWidth2, carDesc)),
+		Min: caretPos.Sub(image.Pt(carWidth/2, carAsc)),
+		Max: caretPos.Add(image.Pt(carWidth-carWidth/2, carDesc)),
 	}
 	cl := image.Rectangle{Max: e.viewSize}
+	// Keep the caret its full width at the edges of the view, such as in an
+	// empty editor, rather than clipping away the half that falls outside.
+	if carRect.Min.X < cl.Min.X {
+		carRect = carRect.Add(image.Pt(cl.Min.X-carRect.Min.X, 0))
+	} else if carRect.Max.X > cl.Max.X {
+		carRect = carRect.Add(image.Pt(cl.Max.X-carRect.Max.X, 0))
+	}
 	carRect = cl.Intersect(carRect)
 	if !carRect.Empty() {
 		defer clip.Rect(carRect).Push(gtx.Ops).Pop()
