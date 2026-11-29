@@ -1084,14 +1084,20 @@ func newWindow(win *callbacks, options []Option) {
 			w:      win,
 		}
 		w.loop = newEventLoop(w.w, w.wakeup)
-		win.SetDriver(w)
-		res <- struct{}{}
 		var cnf Config
 		cnf.apply(unit.Metric{}, options)
+		// Initialize before handing the driver to the Window. If init fails,
+		// the Window never gets a driver and its first Event call returns the
+		// queued DestroyEvent. Reporting the failure through a driver that
+		// was already handed out races with that first Event call, which can
+		// then find the driver gone and the DestroyEvent already taken.
 		if err := w.init(cnf.CustomRenderer, !cnf.disablePresentationTransaction); err != nil {
-			w.ProcessEvent(DestroyEvent{Err: err})
+			win.ProcessEvent(DestroyEvent{Err: err})
+			res <- struct{}{}
 			return
 		}
+		win.SetDriver(w)
+		res <- struct{}{}
 		window := C.gio_createWindow(w.view, C.CGFloat(cnf.Size.X), C.CGFloat(cnf.Size.Y))
 		// Release our reference now that the NSWindow has it.
 		C.CFRelease(w.view)
@@ -1147,12 +1153,9 @@ func (w *window) init(customRenderer, presentationTransaction bool) error {
 	if !customRenderer && presentationTransaction {
 		presentWithTrans = 1
 	}
-	view := C.gio_createView(C.int(presentWithTrans))
-	if view == 0 {
-		return errors.New("newOSWindow: failed to create view")
-	}
-	scale := float32(C.getViewBackingScale(view))
-	w.scale = scale
+	// Create the display link before the view. A GioView reports its
+	// deallocation through gio_onDestroy, which needs the window handle;
+	// releasing a view before it has a handle would call gio_onDestroy(0).
 	dl, err := newDisplayLink(func() {
 		select {
 		case w.redraw <- struct{}{}:
@@ -1163,11 +1166,17 @@ func (w *window) init(customRenderer, presentationTransaction bool) error {
 			C.setNeedsDisplay(w.view)
 		})
 	})
-	w.displayLink = dl
 	if err != nil {
-		C.CFRelease(view)
 		return err
 	}
+	view := C.gio_createView(C.int(presentWithTrans))
+	if view == 0 {
+		dl.Close()
+		return errors.New("newOSWindow: failed to create view")
+	}
+	w.displayLink = dl
+	scale := float32(C.getViewBackingScale(view))
+	w.scale = scale
 	C.gio_viewSetHandle(view, C.uintptr_t(cgo.NewHandle(w)))
 	w.view = view
 	return nil
