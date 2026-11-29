@@ -241,8 +241,19 @@ static CVReturn displayLinkCallback(CVDisplayLinkRef dl, const CVTimeStamp *inNo
 }
 
 CFTypeRef gio_createDisplayLink(void) {
-	CVDisplayLinkRef dl;
-	CVDisplayLinkCreateWithActiveCGDisplays(&dl);
+	// Link to the online displays rather than the active ones: a display that
+	// is asleep is online but not active, so with every display asleep
+	// CVDisplayLinkCreateWithActiveCGDisplays fails and no window could open.
+	// The link follows the window's display through gio_setDisplayLinkDisplay.
+	CGDirectDisplayID displays[32];
+	uint32_t count = 0;
+	if (CGGetOnlineDisplayList(32, displays, &count) != kCGErrorSuccess || count == 0) {
+		return NULL;
+	}
+	CVDisplayLinkRef dl = NULL;
+	if (CVDisplayLinkCreateWithCGDisplays(displays, count, &dl) != kCVReturnSuccess) {
+		return NULL;
+	}
 	CVDisplayLinkSetOutputCallback(dl, displayLinkCallback, nil);
 	return dl;
 }

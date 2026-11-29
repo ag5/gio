@@ -17,6 +17,8 @@ The patches were rebased unchanged from `ag5/v0.10.2`. The tag
 | `8f8d577e` | Add `app.WindowID` and `app.Config.ID` | API available everywhere; used by macOS |
 | `010f1250` | Remember window position and size across restarts | macOS |
 | `215ccce1` | Add `app.PresentationTransaction` | macOS, Metal renderer |
+| `d1883b2c` | Paint the editor caret at a consistent width | All |
+| (this change) | Open windows while the displays sleep; report window creation failures | macOS |
 
 The changes are in [widget/editor.go](widget/editor.go),
 [app/os.go](app/os.go), [app/window.go](app/window.go), and
@@ -146,6 +148,21 @@ effect. `app.CustomRenderer(true)` keeps presentation synchronization disabled
 regardless of this option. Other platforms ignore it, and the macOS OpenGL layer
 does not use it. Disabling it gives up the default synchronization during
 interactive resizing.
+
+## Window creation while the displays sleep on macOS
+
+Upstream creates each window's display link from the *active* displays. A
+display that is asleep is online but not active, so with every display asleep
+`CVDisplayLinkCreateWithActiveCGDisplays` failed, its result was not checked,
+and window creation took an error path that released the half-built view; the
+view's `dealloc` then called `gio_onDestroy` with handle 0 and the process
+panicked with `runtime/cgo: misuse of an invalid Handle`.
+
+The fork creates the display link from the *online* displays, so a window opens
+while the displays sleep and is there when they wake. If window creation still
+fails (no display at all), the display link is created before the view so no
+view is released without a handle, and the failure arrives as the first
+`DestroyEvent` with `Err` set, without racing the client's first `Event` call.
 
 ## Maintaining the patch stack
 
